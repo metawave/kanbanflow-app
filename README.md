@@ -29,7 +29,8 @@ npm run dist:unsigned # same, without the updater signing key
 
 Pushing a tag `v*` builds all platforms and creates a draft release on GitHub.
 
-The app checks `latest.json` of the latest GitHub release for updates. Updates must be signed:
+The app checks `latest.json` of the latest GitHub release for updates at startup and on demand via
+**Check for Updates…** (Help menu, on macOS in the app menu). Updates must be signed:
 
 1. Generate a key pair once: `npx @tauri-apps/cli signer generate -w ~/.tauri/kanbanflow-app.key`
 2. Add the private key and its password as repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
