@@ -116,15 +116,17 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 }
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let reload = MenuItemBuilder::with_id("reload", "Reload Webapp").build(app)?;
+    let reload = MenuItemBuilder::with_id("reload", "Reload Webapp")
+        .accelerator("CmdOrCtrl+R")
+        .build(app)?;
     let zoom_in = MenuItemBuilder::with_id("zoom_in", "Zoom In")
-        .accelerator("CmdOrCtrl+Shift+3")
+        .accelerator("CmdOrCtrl+=")
         .build(app)?;
     let zoom_out = MenuItemBuilder::with_id("zoom_out", "Zoom Out")
-        .accelerator("CmdOrCtrl+Shift+2")
+        .accelerator("CmdOrCtrl+-")
         .build(app)?;
     let zoom_reset = MenuItemBuilder::with_id("zoom_reset", "Reset Zoom")
-        .accelerator("CmdOrCtrl+Shift+1")
+        .accelerator("CmdOrCtrl+0")
         .build(app)?;
     let about = MenuItemBuilder::with_id("about", "About").build(app)?;
     let check_updates =
