@@ -41,6 +41,23 @@ document.addEventListener('click', (event) => {
 }, true);
 "#;
 
+/// Runs in the main frame only. Menu accelerators are bound to physical keys,
+/// but `+` sits on a different key per layout (US: Shift+=, German: its own
+/// key, Swiss: Shift+1), so Cmd/Ctrl + `+` is forwarded to the zoom from here.
+/// Handling it in the page also prevents the menu from zooming a second time.
+const ZOOM_IN_PLUS_SCRIPT: &str = r#"
+window.addEventListener('keydown', (event) => {
+  if (!event.CMD_OR_CTRL_KEY || event.altKey || event.key !== '+') return;
+  event.preventDefault();
+  window.__TAURI_INTERNALS__.invoke('zoom_in');
+}, true);
+"#;
+
+#[cfg(target_os = "macos")]
+const CMD_OR_CTRL_KEY: &str = "metaKey";
+#[cfg(not(target_os = "macos"))]
+const CMD_OR_CTRL_KEY: &str = "ctrlKey";
+
 /// Settings that are not covered by the window-state plugin.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -101,6 +118,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1440.0, 900.0)
         .visible(false)
         .initialization_script(EXTERNAL_LINK_SCRIPT)
+        .initialization_script(ZOOM_IN_PLUS_SCRIPT.replace("CMD_OR_CTRL_KEY", CMD_OR_CTRL_KEY))
         .on_new_window(move |url, _features| {
             // KanbanFlow popups stay denied, everything else opens in the system browser
             if !is_app_host(&url) {
@@ -116,15 +134,17 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 }
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let reload = MenuItemBuilder::with_id("reload", "Reload Webapp").build(app)?;
+    let reload = MenuItemBuilder::with_id("reload", "Reload Webapp")
+        .accelerator("CmdOrCtrl+R")
+        .build(app)?;
     let zoom_in = MenuItemBuilder::with_id("zoom_in", "Zoom In")
-        .accelerator("CmdOrCtrl+Shift+3")
+        .accelerator("CmdOrCtrl+=")
         .build(app)?;
     let zoom_out = MenuItemBuilder::with_id("zoom_out", "Zoom Out")
-        .accelerator("CmdOrCtrl+Shift+2")
+        .accelerator("CmdOrCtrl+-")
         .build(app)?;
     let zoom_reset = MenuItemBuilder::with_id("zoom_reset", "Reset Zoom")
-        .accelerator("CmdOrCtrl+Shift+1")
+        .accelerator("CmdOrCtrl+0")
         .build(app)?;
     let about = MenuItemBuilder::with_id("about", "About").build(app)?;
     let check_updates =
@@ -182,7 +202,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()
 }
 
-fn change_zoom(app: &AppHandle, window: &WebviewWindow, direction: i8) {
+enum ZoomChange {
+    In,
+    Out,
+    Reset,
+}
+
+fn change_zoom(app: &AppHandle, window: &WebviewWindow, change: ZoomChange) {
     let state = app.state::<SettingsState>();
     let mut settings = state.0.lock().unwrap();
 
@@ -190,14 +216,19 @@ fn change_zoom(app: &AppHandle, window: &WebviewWindow, direction: i8) {
         .iter()
         .position(|level| (level - settings.zoom).abs() < 0.001)
         .unwrap_or(DEFAULT_ZOOM_INDEX);
-    settings.zoom = match direction {
-        1 => ZOOM_LEVELS[(current + 1).min(ZOOM_LEVELS.len() - 1)],
-        -1 => ZOOM_LEVELS[current.saturating_sub(1)],
-        _ => ZOOM_LEVELS[DEFAULT_ZOOM_INDEX],
+    settings.zoom = match change {
+        ZoomChange::In => ZOOM_LEVELS[(current + 1).min(ZOOM_LEVELS.len() - 1)],
+        ZoomChange::Out => ZOOM_LEVELS[current.saturating_sub(1)],
+        ZoomChange::Reset => ZOOM_LEVELS[DEFAULT_ZOOM_INDEX],
     };
 
     let _ = window.set_zoom(settings.zoom);
     save_settings(app, &settings);
+}
+
+#[tauri::command]
+fn zoom_in(app: AppHandle, window: WebviewWindow) {
+    change_zoom(&app, &window, ZoomChange::In);
 }
 
 fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
@@ -209,9 +240,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             let _ = window.reload();
         }
         "quit" => app.exit(0),
-        "zoom_in" => change_zoom(app, &window, 1),
-        "zoom_out" => change_zoom(app, &window, -1),
-        "zoom_reset" => change_zoom(app, &window, 0),
+        "zoom_in" => change_zoom(app, &window, ZoomChange::In),
+        "zoom_out" => change_zoom(app, &window, ZoomChange::Out),
+        "zoom_reset" => change_zoom(app, &window, ZoomChange::Reset),
         "about" => {
             let _ = app.opener().open_url(PROJECT_URL, None::<&str>);
         }
@@ -231,6 +262,7 @@ pub fn run() {
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
+        .invoke_handler(tauri::generate_handler![zoom_in])
         .setup(|app| {
             let handle = app.handle();
             app.manage(SettingsState(Mutex::new(load_settings(handle))));
