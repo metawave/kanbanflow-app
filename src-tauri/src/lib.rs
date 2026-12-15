@@ -184,7 +184,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()
 }
 
-fn change_zoom(app: &AppHandle, window: &WebviewWindow, direction: i8) {
+enum ZoomChange {
+    In,
+    Out,
+    Reset,
+}
+
+fn change_zoom(app: &AppHandle, window: &WebviewWindow, change: ZoomChange) {
     let state = app.state::<SettingsState>();
     let mut settings = state.0.lock().unwrap();
 
@@ -192,10 +198,10 @@ fn change_zoom(app: &AppHandle, window: &WebviewWindow, direction: i8) {
         .iter()
         .position(|level| (level - settings.zoom).abs() < 0.001)
         .unwrap_or(DEFAULT_ZOOM_INDEX);
-    settings.zoom = match direction {
-        1 => ZOOM_LEVELS[(current + 1).min(ZOOM_LEVELS.len() - 1)],
-        -1 => ZOOM_LEVELS[current.saturating_sub(1)],
-        _ => ZOOM_LEVELS[DEFAULT_ZOOM_INDEX],
+    settings.zoom = match change {
+        ZoomChange::In => ZOOM_LEVELS[(current + 1).min(ZOOM_LEVELS.len() - 1)],
+        ZoomChange::Out => ZOOM_LEVELS[current.saturating_sub(1)],
+        ZoomChange::Reset => ZOOM_LEVELS[DEFAULT_ZOOM_INDEX],
     };
 
     let _ = window.set_zoom(settings.zoom);
@@ -211,9 +217,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             let _ = window.reload();
         }
         "quit" => app.exit(0),
-        "zoom_in" => change_zoom(app, &window, 1),
-        "zoom_out" => change_zoom(app, &window, -1),
-        "zoom_reset" => change_zoom(app, &window, 0),
+        "zoom_in" => change_zoom(app, &window, ZoomChange::In),
+        "zoom_out" => change_zoom(app, &window, ZoomChange::Out),
+        "zoom_reset" => change_zoom(app, &window, ZoomChange::Reset),
         "about" => {
             let _ = app.opener().open_url(PROJECT_URL, None::<&str>);
         }
