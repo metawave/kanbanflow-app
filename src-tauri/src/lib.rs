@@ -2,16 +2,18 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+mod updater;
+
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_updater::UpdaterExt;
 use tauri_plugin_window_state::StateFlags;
 
-const MAIN_WINDOW: &str = "main";
+use updater::{Trigger, UpdateCheckState};
+
+pub(crate) const MAIN_WINDOW: &str = "main";
 const START_URL: &str = "https://kanbanflow.com";
 const APP_HOST: &str = "kanbanflow.com";
 const PROJECT_URL: &str = "https://github.com/metawave/kanbanflow-app";
@@ -125,6 +127,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .accelerator("CmdOrCtrl+Shift+1")
         .build(app)?;
     let about = MenuItemBuilder::with_id("about", "About").build(app)?;
+    let check_updates =
+        MenuItemBuilder::with_id("check_updates", "Check for Updates…").build(app)?;
 
     let mut file = SubmenuBuilder::new(app, "File").item(&reload);
     // on macOS quit lives in the app menu
@@ -152,11 +156,17 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&zoom_reset)
         .build()?;
 
-    let help = SubmenuBuilder::new(app, "Help").item(&about).build()?;
+    let mut help = SubmenuBuilder::new(app, "Help").item(&about);
+    // on macOS the update check lives in the app menu
+    if !cfg!(target_os = "macos") {
+        help = help.item(&check_updates);
+    }
 
     let mut menu = MenuBuilder::new(app);
     if cfg!(target_os = "macos") {
         let app_menu = SubmenuBuilder::new(app, app.package_info().name.clone())
+            .item(&check_updates)
+            .separator()
             .hide()
             .hide_others()
             .show_all()
@@ -168,7 +178,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.item(&file.build()?)
         .item(&edit)
         .item(&view)
-        .item(&help)
+        .item(&help.build()?)
         .build()
 }
 
@@ -205,33 +215,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         "about" => {
             let _ = app.opener().open_url(PROJECT_URL, None::<&str>);
         }
+        "check_updates" => updater::spawn_check(app, Trigger::Manual),
         _ => {}
     }
-}
-
-async fn check_for_update(app: AppHandle) -> tauri_plugin_updater::Result<()> {
-    let Some(update) = app.updater()?.check().await? else {
-        return Ok(());
-    };
-
-    let install = app
-        .dialog()
-        .message(format!(
-            "Version {} is available (installed: {}).\n\nInstall now and restart?",
-            update.version, update.current_version
-        ))
-        .title("Update available")
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Install".into(),
-            "Later".into(),
-        ))
-        .blocking_show();
-
-    if install {
-        update.download_and_install(|_, _| {}, || {}).await?;
-        app.restart();
-    }
-    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -248,18 +234,14 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle();
             app.manage(SettingsState(Mutex::new(load_settings(handle))));
+            app.manage(UpdateCheckState::default());
 
             app.set_menu(build_menu(handle)?)?;
             app.on_menu_event(handle_menu_event);
 
             create_main_window(handle)?;
 
-            let updater_handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(err) = check_for_update(updater_handle).await {
-                    eprintln!("update check failed: {err}");
-                }
-            });
+            updater::spawn_check(handle, Trigger::Startup);
             Ok(())
         })
         .on_window_event(|window, event| {

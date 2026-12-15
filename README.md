@@ -31,7 +31,8 @@ Pushing a tag `v*` builds all platforms and creates a draft release on GitHub.
 
 Regular pushes only run the formatting and Clippy checks. To get test installers of a branch, start the workflow manually (Actions, Build/Release, Run workflow); they are uploaded as artifacts of the run.
 
-The app checks `latest.json` of the latest GitHub release for updates. Updates must be signed:
+The app checks `latest.json` of the latest GitHub release for updates at startup and on demand via
+**Check for Updates…** (Help menu, on macOS in the app menu). Updates must be signed:
 
 1. Generate a key pair once: `npx @tauri-apps/cli signer generate -w ~/.tauri/kanbanflow-app.key`
 2. Add the private key and its password as repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
