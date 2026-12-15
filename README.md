@@ -29,6 +29,8 @@ npm run dist:unsigned # same, without the updater signing key
 
 Pushing a tag `v*` builds all platforms and creates a draft release on GitHub.
 
+Regular pushes only run the formatting and Clippy checks. To get test installers of a branch, start the workflow manually (Actions, Build/Release, Run workflow); they are uploaded as artifacts of the run.
+
 The app checks `latest.json` of the latest GitHub release for updates at startup and on demand via
 **Check for Updates…** (Help menu, on macOS in the app menu). Updates must be signed:
 
