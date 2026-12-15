@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "zoom-shortcut",
+  "description": "Lets the KanbanFlow page forward Cmd/Ctrl + '+' to the app zoom, see ZOOM_IN_PLUS_SCRIPT.",
+  "windows": ["main"],
+  "local": false,
+  "remote": {
+    "urls": ["https://kanbanflow.com/*", "https://*.kanbanflow.com/*"]
+  },
+  "permissions": ["allow-zoom-in"]
+}

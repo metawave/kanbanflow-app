@@ -41,6 +41,23 @@ document.addEventListener('click', (event) => {
 }, true);
 "#;
 
+/// Runs in the main frame only. Menu accelerators are bound to physical keys,
+/// but `+` sits on a different key per layout (US: Shift+=, German: its own
+/// key, Swiss: Shift+1), so Cmd/Ctrl + `+` is forwarded to the zoom from here.
+/// Handling it in the page also prevents the menu from zooming a second time.
+const ZOOM_IN_PLUS_SCRIPT: &str = r#"
+window.addEventListener('keydown', (event) => {
+  if (!event.CMD_OR_CTRL_KEY || event.altKey || event.key !== '+') return;
+  event.preventDefault();
+  window.__TAURI_INTERNALS__.invoke('zoom_in');
+}, true);
+"#;
+
+#[cfg(target_os = "macos")]
+const CMD_OR_CTRL_KEY: &str = "metaKey";
+#[cfg(not(target_os = "macos"))]
+const CMD_OR_CTRL_KEY: &str = "ctrlKey";
+
 /// Settings that are not covered by the window-state plugin.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -101,6 +118,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1440.0, 900.0)
         .visible(false)
         .initialization_script(EXTERNAL_LINK_SCRIPT)
+        .initialization_script(ZOOM_IN_PLUS_SCRIPT.replace("CMD_OR_CTRL_KEY", CMD_OR_CTRL_KEY))
         .on_new_window(move |url, _features| {
             // KanbanFlow popups stay denied, everything else opens in the system browser
             if !is_app_host(&url) {
@@ -208,6 +226,11 @@ fn change_zoom(app: &AppHandle, window: &WebviewWindow, change: ZoomChange) {
     save_settings(app, &settings);
 }
 
+#[tauri::command]
+fn zoom_in(app: AppHandle, window: WebviewWindow) {
+    change_zoom(&app, &window, ZoomChange::In);
+}
+
 fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
         return;
@@ -239,6 +262,7 @@ pub fn run() {
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
+        .invoke_handler(tauri::generate_handler![zoom_in])
         .setup(|app| {
             let handle = app.handle();
             app.manage(SettingsState(Mutex::new(load_settings(handle))));
