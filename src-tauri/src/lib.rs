@@ -208,19 +208,24 @@ enum ZoomChange {
     Reset,
 }
 
+/// A zoom that is not one of the steps (e.g. edited settings) counts as the default.
+fn next_zoom(current: f64, change: ZoomChange) -> f64 {
+    let current = ZOOM_LEVELS
+        .iter()
+        .position(|level| (level - current).abs() < 0.001)
+        .unwrap_or(DEFAULT_ZOOM_INDEX);
+    match change {
+        ZoomChange::In => ZOOM_LEVELS[(current + 1).min(ZOOM_LEVELS.len() - 1)],
+        ZoomChange::Out => ZOOM_LEVELS[current.saturating_sub(1)],
+        ZoomChange::Reset => ZOOM_LEVELS[DEFAULT_ZOOM_INDEX],
+    }
+}
+
 fn change_zoom(app: &AppHandle, window: &WebviewWindow, change: ZoomChange) {
     let state = app.state::<SettingsState>();
     let mut settings = state.0.lock().unwrap();
 
-    let current = ZOOM_LEVELS
-        .iter()
-        .position(|level| (level - settings.zoom).abs() < 0.001)
-        .unwrap_or(DEFAULT_ZOOM_INDEX);
-    settings.zoom = match change {
-        ZoomChange::In => ZOOM_LEVELS[(current + 1).min(ZOOM_LEVELS.len() - 1)],
-        ZoomChange::Out => ZOOM_LEVELS[current.saturating_sub(1)],
-        ZoomChange::Reset => ZOOM_LEVELS[DEFAULT_ZOOM_INDEX],
-    };
+    settings.zoom = next_zoom(settings.zoom, change);
 
     let _ = window.set_zoom(settings.zoom);
     save_settings(app, &settings);
@@ -297,4 +302,105 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEFAULT_ZOOM: f64 = ZOOM_LEVELS[DEFAULT_ZOOM_INDEX];
+    const MIN_ZOOM: f64 = ZOOM_LEVELS[0];
+    const MAX_ZOOM: f64 = ZOOM_LEVELS[ZOOM_LEVELS.len() - 1];
+
+    fn is_app_url(url: &str) -> bool {
+        is_app_host(&Url::parse(url).expect("valid test url"))
+    }
+
+    #[test]
+    fn app_host_is_recognized() {
+        assert!(is_app_url("https://kanbanflow.com/board"));
+    }
+
+    #[test]
+    fn app_subdomains_are_recognized() {
+        assert!(is_app_url("https://www.kanbanflow.com"));
+        assert!(is_app_url("https://static.eu.kanbanflow.com/app.js"));
+    }
+
+    #[test]
+    fn plain_http_counts_as_app_host() {
+        assert!(is_app_url("http://kanbanflow.com"));
+    }
+
+    #[test]
+    fn hosts_merely_ending_with_the_app_host_are_external() {
+        assert!(!is_app_url("https://evilkanbanflow.com"));
+        assert!(!is_app_url("https://kanbanflow.com.evil.example"));
+    }
+
+    #[test]
+    fn other_hosts_are_external() {
+        assert!(!is_app_url("https://github.com/metawave/kanbanflow-app"));
+    }
+
+    #[test]
+    fn non_web_schemes_are_external() {
+        assert!(!is_app_url("ftp://kanbanflow.com"));
+        assert!(!is_app_url("mailto:support@kanbanflow.com"));
+    }
+
+    #[test]
+    fn zoom_in_goes_to_the_next_step() {
+        assert_eq!(next_zoom(1.0, ZoomChange::In), 1.1);
+    }
+
+    #[test]
+    fn zoom_out_goes_to_the_previous_step() {
+        assert_eq!(next_zoom(1.0, ZoomChange::Out), 0.9);
+    }
+
+    #[test]
+    fn zoom_in_stops_at_the_maximum() {
+        assert_eq!(next_zoom(MAX_ZOOM, ZoomChange::In), MAX_ZOOM);
+    }
+
+    #[test]
+    fn zoom_out_stops_at_the_minimum() {
+        assert_eq!(next_zoom(MIN_ZOOM, ZoomChange::Out), MIN_ZOOM);
+    }
+
+    #[test]
+    fn zoom_reset_returns_to_the_default() {
+        assert_eq!(next_zoom(MAX_ZOOM, ZoomChange::Reset), DEFAULT_ZOOM);
+    }
+
+    #[test]
+    fn stored_zoom_close_to_a_step_counts_as_that_step() {
+        assert_eq!(next_zoom(0.3304, ZoomChange::In), 0.5);
+    }
+
+    #[test]
+    fn unknown_stored_zoom_falls_back_to_the_default_step() {
+        assert_eq!(next_zoom(1.23, ZoomChange::In), 1.1);
+        assert_eq!(next_zoom(1.23, ZoomChange::Out), 0.9);
+    }
+
+    #[test]
+    fn default_zoom_is_100_percent() {
+        assert_eq!(Settings::default().zoom, 1.0);
+    }
+
+    #[test]
+    fn missing_settings_fields_use_the_default() {
+        let settings: Settings = serde_json::from_str("{}").expect("valid settings");
+
+        assert_eq!(settings.zoom, DEFAULT_ZOOM);
+    }
+
+    #[test]
+    fn stored_zoom_is_read_from_settings() {
+        let settings: Settings = serde_json::from_str(r#"{"zoom": 1.5}"#).expect("valid settings");
+
+        assert_eq!(settings.zoom, 1.5);
+    }
 }
