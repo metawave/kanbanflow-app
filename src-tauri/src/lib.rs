@@ -151,8 +151,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         MenuItemBuilder::with_id("check_updates", "Check for Updates…").build(app)?;
 
     let mut file = SubmenuBuilder::new(app, "File").item(&reload);
-    // on macOS quit lives in the app menu
-    if !cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
+        // quit lives in the app menu, closing only hides the window
+        file = file.separator().close_window();
+    } else {
         let quit = MenuItemBuilder::with_id("quit", "Quit")
             .accelerator("CmdOrCtrl+Q")
             .build(app)?;
