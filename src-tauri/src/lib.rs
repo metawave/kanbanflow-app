@@ -197,11 +197,19 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .build()?;
         menu = menu.item(&app_menu);
     }
-    menu.item(&file.build()?)
-        .item(&edit)
-        .item(&view)
-        .item(&help.build()?)
-        .build()
+    menu = menu.item(&file.build()?).item(&edit).item(&view);
+    if cfg!(target_os = "macos") {
+        let window = SubmenuBuilder::new(app, "Window")
+            .minimize()
+            .maximize()
+            .separator()
+            .fullscreen()
+            .separator()
+            .bring_all_to_front()
+            .build()?;
+        menu = menu.item(&window);
+    }
+    menu.item(&help.build()?).build()
 }
 
 enum ZoomChange {
