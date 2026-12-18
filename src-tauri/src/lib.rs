@@ -154,8 +154,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         MenuItemBuilder::with_id("check_updates", "Check for Updates…").build(app)?;
 
     let mut file = SubmenuBuilder::new(app, "File").item(&reload);
-    // on macOS quit lives in the app menu
-    if !cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
+        // quit lives in the app menu, closing only hides the window
+        file = file.separator().close_window();
+    } else {
         let quit = MenuItemBuilder::with_id("quit", "Quit")
             .accelerator("CmdOrCtrl+Q")
             .build(app)?;
@@ -198,11 +200,19 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .build()?;
         menu = menu.item(&app_menu);
     }
-    menu.item(&file.build()?)
-        .item(&edit)
-        .item(&view)
-        .item(&help.build()?)
-        .build()
+    menu = menu.item(&file.build()?).item(&edit).item(&view);
+    if cfg!(target_os = "macos") {
+        let window = SubmenuBuilder::new(app, "Window")
+            .minimize()
+            .maximize()
+            .separator()
+            .fullscreen()
+            .separator()
+            .bring_all_to_front()
+            .build()?;
+        menu = menu.item(&window);
+    }
+    menu.item(&help.build()?).build()
 }
 
 enum ZoomChange {

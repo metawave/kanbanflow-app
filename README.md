@@ -18,6 +18,9 @@ Use the menu to increase/decrease the zoom-factor and to reload the webapp, when
 | Zoom Out      | `Cmd` `-`              | `Ctrl` `-`               |
 | Reset Zoom    | `Cmd` `0`              | `Ctrl` `0`               |
 | Reload Webapp | `Cmd` `R`              | `Ctrl` `R`               |
+| Close Window  | `Cmd` `W`              | –                        |
+| Minimize      | `Cmd` `M`              | –                        |
+| Full Screen   | `Ctrl` `Cmd` `F`       | –                        |
 
 KanbanFlow notifications (e.g. when a Pomodoro ends) are shown as system notifications. Clicking one
 brings the app window to the front. On macOS, allow notifications for KanbanFlow App when asked (or
