@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+mod notification;
 mod updater;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBui
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
+use notification::NOTIFICATION_SCRIPT;
 use updater::{Trigger, UpdateCheckState};
 
 pub(crate) const MAIN_WINDOW: &str = "main";
@@ -119,6 +121,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .visible(false)
         .initialization_script(EXTERNAL_LINK_SCRIPT)
         .initialization_script(ZOOM_IN_PLUS_SCRIPT.replace("CMD_OR_CTRL_KEY", CMD_OR_CTRL_KEY))
+        .initialization_script(NOTIFICATION_SCRIPT)
         .on_new_window(move |url, _features| {
             // KanbanFlow popups stay denied, everything else opens in the system browser
             if !is_app_host(&url) {
@@ -261,13 +264,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![zoom_in])
+        .invoke_handler(tauri::generate_handler![zoom_in, notification::notify])
         .setup(|app| {
             let handle = app.handle();
             app.manage(SettingsState(Mutex::new(load_settings(handle))));
@@ -275,6 +279,7 @@ pub fn run() {
 
             app.set_menu(build_menu(handle)?)?;
             app.on_menu_event(handle_menu_event);
+            notification::focus_main_window_on_click(handle)?;
 
             create_main_window(handle)?;
 
