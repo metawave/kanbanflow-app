@@ -113,6 +113,16 @@ fn is_app_host(url: &Url) -> bool {
             .is_some_and(|host| host == APP_HOST || host.ends_with(&format!(".{APP_HOST}")))
 }
 
+/// Brings the main window to the front, including when it was hidden or minimized.
+pub(crate) fn focus_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
 fn is_allowed_external_url(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
 }
@@ -296,7 +306,15 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // A second launch must exit before windows or other plugins initialize.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        focus_main_window(app);
+    }));
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -336,10 +354,7 @@ pub fn run() {
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
-                if let Some(window) = _app.get_webview_window(MAIN_WINDOW) {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                focus_main_window(_app);
             }
         });
 }
