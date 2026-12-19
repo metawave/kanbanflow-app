@@ -1,7 +1,5 @@
-use tauri::{AppHandle, Manager, UserAttentionType, WebviewWindow};
+use tauri::{AppHandle, UserAttentionType, WebviewWindow};
 use tauri_plugin_notification::{ActionPerformed, NotificationExt};
-
-use crate::MAIN_WINDOW;
 
 /// The action id the notification plugin reports for a click on the notification itself.
 const TAP_ACTION: &str = "tap";
@@ -56,9 +54,5 @@ fn focus_main_window_on_tap(app: &AppHandle, action: &ActionPerformed) {
     if action.action_id() != TAP_ACTION {
         return;
     }
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    crate::focus_main_window(app);
 }

@@ -25,3 +25,6 @@ tauri-plugin-window-state = "2.5.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 tauri-plugin-notification = "2.8.1"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
