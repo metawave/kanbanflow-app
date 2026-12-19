@@ -26,17 +26,20 @@ const ZOOM_LEVELS: [f64; 15] = [
 ];
 const DEFAULT_ZOOM_INDEX: usize = 7;
 
-/// Runs in the main frame only. KanbanFlow links pointing to other hosts are
-/// routed through `window.open`, which ends up in the new-window handler and
-/// is opened in the system browser. Server-side redirects (e.g. SSO logins)
-/// are not affected.
+/// Runs in the main frame only. Links that leave both the current host and
+/// `kanbanflow.com` / `*.kanbanflow.com` are routed through `window.open`,
+/// which ends up in the new-window handler and is opened in the system
+/// browser. Same-host links stay in the webview so server-side redirects
+/// (e.g. SSO logins) keep working.
 const EXTERNAL_LINK_SCRIPT: &str = r#"
 document.addEventListener('click', (event) => {
   const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
   if (!link) return;
   const url = new URL(link.href, location.href);
   const isWeb = url.protocol === 'http:' || url.protocol === 'https:';
-  const isExternal = isWeb ? url.host !== location.host : url.protocol === 'mailto:' || url.protocol === 'tel:';
+  const isAppHost = url.hostname === 'APP_HOST' || url.hostname.endsWith('.APP_HOST');
+  const isSameHost = url.host === location.host;
+  const isExternal = isWeb ? !isAppHost && !isSameHost : url.protocol === 'mailto:' || url.protocol === 'tel:';
   if (!isExternal) return;
   event.preventDefault();
   window.open(url.href, '_blank');
@@ -110,6 +113,34 @@ fn is_app_host(url: &Url) -> bool {
             .is_some_and(|host| host == APP_HOST || host.ends_with(&format!(".{APP_HOST}")))
 }
 
+fn is_allowed_external_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
+}
+
+fn navigate_main_window(handle: &AppHandle, url: Url) {
+    if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
+        let _ = window.navigate(url);
+    }
+}
+
+fn open_external_url(handle: &AppHandle, url: &Url) {
+    if is_allowed_external_url(url) {
+        let _ = handle.opener().open_url(url.as_str(), None::<&str>);
+    }
+}
+
+/// New windows are never created: internal KanbanFlow URLs load in the main
+/// window, allowed external schemes go to the system browser, everything else
+/// is dropped.
+fn handle_new_window(handle: &AppHandle, url: Url) -> NewWindowResponse<Wry> {
+    if is_app_host(&url) {
+        navigate_main_window(handle, url);
+    } else {
+        open_external_url(handle, &url);
+    }
+    NewWindowResponse::Deny
+}
+
 fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let zoom = app.state::<SettingsState>().0.lock().unwrap().zoom;
     let url = Url::parse(START_URL).expect("valid start url");
@@ -119,16 +150,10 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .title("KanbanFlow")
         .inner_size(1440.0, 900.0)
         .visible(false)
-        .initialization_script(EXTERNAL_LINK_SCRIPT)
+        .initialization_script(EXTERNAL_LINK_SCRIPT.replace("APP_HOST", APP_HOST))
         .initialization_script(ZOOM_IN_PLUS_SCRIPT.replace("CMD_OR_CTRL_KEY", CMD_OR_CTRL_KEY))
         .initialization_script(NOTIFICATION_SCRIPT)
-        .on_new_window(move |url, _features| {
-            // KanbanFlow popups stay denied, everything else opens in the system browser
-            if !is_app_host(&url) {
-                let _ = handle.opener().open_url(url.as_str(), None::<&str>);
-            }
-            NewWindowResponse::Deny
-        })
+        .on_new_window(move |url, _features| handle_new_window(&handle, url))
         .build()?;
 
     window.set_zoom(zoom)?;
@@ -362,6 +387,31 @@ mod tests {
     fn non_web_schemes_are_external() {
         assert!(!is_app_url("ftp://kanbanflow.com"));
         assert!(!is_app_url("mailto:support@kanbanflow.com"));
+    }
+
+    fn is_allowed_external(url: &str) -> bool {
+        is_allowed_external_url(&Url::parse(url).expect("valid test url"))
+    }
+
+    #[test]
+    fn http_and_https_are_allowed_external_urls() {
+        assert!(is_allowed_external("http://example.com"));
+        assert!(is_allowed_external("https://example.com/path"));
+    }
+
+    #[test]
+    fn mailto_and_tel_are_allowed_external_urls() {
+        assert!(is_allowed_external("mailto:support@example.com"));
+        assert!(is_allowed_external("tel:+15551212"));
+    }
+
+    #[test]
+    fn unexpected_schemes_are_rejected_as_external_urls() {
+        assert!(!is_allowed_external("file:///etc/passwd"));
+        assert!(!is_allowed_external("javascript:alert(1)"));
+        assert!(!is_allowed_external("smb://server/share"));
+        assert!(!is_allowed_external("about:blank"));
+        assert!(!is_allowed_external("ftp://example.com"));
     }
 
     #[test]
