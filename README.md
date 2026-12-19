@@ -10,7 +10,7 @@ This app wraps the great kanbanflow.com application as a standalone app, built w
 
 Login with your credentials and get work done!
 
-Use the menu to increase/decrease the zoom-factor and to reload the webapp, when you run into unexpected behaviour.
+Use the menu to increase/decrease the zoom-factor, to go back or forward in the page history, to open the current page in the system browser, and to reload the webapp, when you run into unexpected behaviour.
 
 | Action        | macOS                  | Windows/Linux            |
 | ------------- | ---------------------- | ------------------------ |
@@ -18,6 +18,8 @@ Use the menu to increase/decrease the zoom-factor and to reload the webapp, when
 | Zoom Out      | `Cmd` `-`              | `Ctrl` `-`               |
 | Reset Zoom    | `Cmd` `0`              | `Ctrl` `0`               |
 | Reload Webapp | `Cmd` `R`              | `Ctrl` `R`               |
+| Back          | `Cmd` `[`              | `Alt` `Left`             |
+| Forward       | `Cmd` `]`              | `Alt` `Right`            |
 | Close Window  | `Cmd` `W`              | –                        |
 | Minimize      | `Cmd` `M`              | –                        |
 | Full Screen   | `Ctrl` `Cmd` `F`       | –                        |
