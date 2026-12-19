@@ -26,10 +26,11 @@ const ZOOM_LEVELS: [f64; 15] = [
 ];
 const DEFAULT_ZOOM_INDEX: usize = 7;
 
-/// Runs in the main frame only. KanbanFlow links pointing outside
-/// `kanbanflow.com` and its subdomains are routed through `window.open`,
+/// Runs in the main frame only. Links that leave both the current host and
+/// `kanbanflow.com` / `*.kanbanflow.com` are routed through `window.open`,
 /// which ends up in the new-window handler and is opened in the system
-/// browser. Server-side redirects (e.g. SSO logins) are not affected.
+/// browser. Same-host links stay in the webview so server-side redirects
+/// (e.g. SSO logins) keep working.
 const EXTERNAL_LINK_SCRIPT: &str = r#"
 document.addEventListener('click', (event) => {
   const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
@@ -37,7 +38,8 @@ document.addEventListener('click', (event) => {
   const url = new URL(link.href, location.href);
   const isWeb = url.protocol === 'http:' || url.protocol === 'https:';
   const isAppHost = url.hostname === 'APP_HOST' || url.hostname.endsWith('.APP_HOST');
-  const isExternal = isWeb ? !isAppHost : url.protocol === 'mailto:' || url.protocol === 'tel:';
+  const isSameHost = url.host === location.host;
+  const isExternal = isWeb ? !isAppHost && !isSameHost : url.protocol === 'mailto:' || url.protocol === 'tel:';
   if (!isExternal) return;
   event.preventDefault();
   window.open(url.href, '_blank');
