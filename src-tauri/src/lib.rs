@@ -106,8 +106,12 @@ fn save_settings(app: &AppHandle, settings: &Settings) {
     }
 }
 
-fn is_app_host(url: &Url) -> bool {
+fn is_web_url(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
+}
+
+fn is_app_host(url: &Url) -> bool {
+    is_web_url(url)
         && url
             .host_str()
             .is_some_and(|host| host == APP_HOST || host.ends_with(&format!(".{APP_HOST}")))
@@ -184,6 +188,14 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let zoom_reset = MenuItemBuilder::with_id("zoom_reset", "Reset Zoom")
         .accelerator("CmdOrCtrl+0")
         .build(app)?;
+    let back = MenuItemBuilder::with_id("back", "Back")
+        .accelerator(BACK_ACCELERATOR)
+        .build(app)?;
+    let forward = MenuItemBuilder::with_id("forward", "Forward")
+        .accelerator(FORWARD_ACCELERATOR)
+        .build(app)?;
+    let open_in_browser =
+        MenuItemBuilder::with_id("open_in_browser", "Open Current Page in Browser").build(app)?;
     let about = MenuItemBuilder::with_id("about", "About").build(app)?;
     let check_updates =
         MenuItemBuilder::with_id("check_updates", "Check for Updates…").build(app)?;
@@ -216,6 +228,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&zoom_reset)
         .build()?;
 
+    let navigate = SubmenuBuilder::new(app, "Navigate")
+        .item(&back)
+        .item(&forward)
+        .separator()
+        .item(&open_in_browser)
+        .build()?;
+
     let mut help = SubmenuBuilder::new(app, "Help").item(&about);
     // on macOS the update check lives in the app menu
     if !cfg!(target_os = "macos") {
@@ -235,7 +254,11 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .build()?;
         menu = menu.item(&app_menu);
     }
-    menu = menu.item(&file.build()?).item(&edit).item(&view);
+    menu = menu
+        .item(&file.build()?)
+        .item(&edit)
+        .item(&view)
+        .item(&navigate);
     if cfg!(target_os = "macos") {
         let window = SubmenuBuilder::new(app, "Window")
             .minimize()
@@ -269,6 +292,25 @@ fn next_zoom(current: f64, change: ZoomChange) -> f64 {
     }
 }
 
+/// muda 0.22.2 accepts `[` / `]` and `Left` / `Right`; Tauri drops unknown strings silently.
+#[cfg(target_os = "macos")]
+const BACK_ACCELERATOR: &str = "Cmd+[";
+#[cfg(not(target_os = "macos"))]
+const BACK_ACCELERATOR: &str = "Alt+Left";
+#[cfg(target_os = "macos")]
+const FORWARD_ACCELERATOR: &str = "Cmd+]";
+#[cfg(not(target_os = "macos"))]
+const FORWARD_ACCELERATOR: &str = "Alt+Right";
+
+fn open_current_page_in_browser(app: &AppHandle, window: &WebviewWindow) {
+    let Ok(url) = window.url() else {
+        return;
+    };
+    if is_web_url(&url) {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    }
+}
+
 fn change_zoom(app: &AppHandle, window: &WebviewWindow, change: ZoomChange) {
     let state = app.state::<SettingsState>();
     let mut settings = state.0.lock().unwrap();
@@ -292,6 +334,13 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         "reload" => {
             let _ = window.reload();
         }
+        "back" => {
+            let _ = window.eval("window.history.back()");
+        }
+        "forward" => {
+            let _ = window.eval("window.history.forward()");
+        }
+        "open_in_browser" => open_current_page_in_browser(app, &window),
         "quit" => app.exit(0),
         "zoom_in" => change_zoom(app, &window, ZoomChange::In),
         "zoom_out" => change_zoom(app, &window, ZoomChange::Out),
@@ -371,6 +420,10 @@ mod tests {
         is_app_host(&Url::parse(url).expect("valid test url"))
     }
 
+    fn is_openable_in_browser(url: &str) -> bool {
+        is_web_url(&Url::parse(url).expect("valid test url"))
+    }
+
     #[test]
     fn app_host_is_recognized() {
         assert!(is_app_url("https://kanbanflow.com/board"));
@@ -427,6 +480,21 @@ mod tests {
         assert!(!is_allowed_external("smb://server/share"));
         assert!(!is_allowed_external("about:blank"));
         assert!(!is_allowed_external("ftp://example.com"));
+    }
+
+    #[test]
+    fn http_and_https_urls_can_open_in_the_browser() {
+        assert!(is_openable_in_browser("http://kanbanflow.com"));
+        assert!(is_openable_in_browser("https://kanbanflow.com/board"));
+        assert!(is_openable_in_browser("https://login.example.com/sso"));
+    }
+
+    #[test]
+    fn non_web_schemes_cannot_open_in_the_browser() {
+        assert!(!is_openable_in_browser("file:///tmp/index.html"));
+        assert!(!is_openable_in_browser("about:blank"));
+        assert!(!is_openable_in_browser("javascript:alert(1)"));
+        assert!(!is_openable_in_browser("mailto:support@kanbanflow.com"));
     }
 
     #[test]
