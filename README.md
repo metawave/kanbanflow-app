@@ -25,7 +25,11 @@ Use the menu to increase/decrease the zoom-factor, to go back or forward in the 
 | Full Screen   | `Ctrl` `Cmd` `F`       | –                        |
 
 KanbanFlow notifications (e.g. when a Pomodoro ends) are shown as system notifications. Clicking one
-brings the app window to the front. On macOS, allow notifications for KanbanFlow App when asked (or
+brings the app window to the front.
+
+When a download from KanbanFlow (an attachment, an export, …) finishes, a system notification shows
+the saved file name and location, or reports that the download failed. Where the saved path is known,
+clicking the notification reveals the file in the file manager. On macOS, allow notifications for KanbanFlow App when asked (or
 later in System Settings, Notifications).
 
 ## Development

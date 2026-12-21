@@ -7,7 +7,7 @@ mod updater;
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
@@ -143,11 +143,19 @@ fn open_external_url(handle: &AppHandle, url: &Url) {
     }
 }
 
-/// New windows are never created: internal KanbanFlow URLs load in the main
-/// window, allowed external schemes go to the system browser, everything else
-/// is dropped.
+/// `blob:` URLs created by a KanbanFlow page, e.g. `blob:https://kanbanflow.com/<id>`.
+fn is_app_blob_url(url: &Url) -> bool {
+    url.scheme() == "blob"
+        && Url::parse(url.path())
+            .ok()
+            .is_some_and(|origin| is_app_host(&origin))
+}
+
+/// New windows are never created: internal KanbanFlow URLs (including `blob:` URLs
+/// of KanbanFlow pages, which are often downloads) load in the main window,
+/// allowed external schemes go to the system browser, everything else is dropped.
 fn handle_new_window(handle: &AppHandle, url: Url) -> NewWindowResponse<Wry> {
-    if is_app_host(&url) {
+    if is_app_host(&url) || is_app_blob_url(&url) {
         navigate_main_window(handle, url);
     } else {
         open_external_url(handle, &url);
@@ -159,6 +167,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let zoom = app.state::<SettingsState>().0.lock().unwrap().zoom;
     let url = Url::parse(START_URL).expect("valid start url");
     let handle = app.clone();
+    let download_handle = app.clone();
 
     let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(url))
         .title("KanbanFlow")
@@ -168,6 +177,13 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .initialization_script(ZOOM_IN_PLUS_SCRIPT.replace("CMD_OR_CTRL_KEY", CMD_OR_CTRL_KEY))
         .initialization_script(NOTIFICATION_SCRIPT)
         .on_new_window(move |url, _features| handle_new_window(&handle, url))
+        .on_download(move |_webview, event| {
+            if let DownloadEvent::Finished { path, success, .. } = event {
+                notification::notify_download(&download_handle, path.as_deref(), success);
+            }
+            // keep the default destination and save behavior
+            true
+        })
         .build()?;
 
     window.set_zoom(zoom)?;
@@ -418,6 +434,35 @@ mod tests {
 
     fn is_app_url(url: &str) -> bool {
         is_app_host(&Url::parse(url).expect("valid test url"))
+    }
+
+    fn is_app_blob(url: &str) -> bool {
+        is_app_blob_url(&Url::parse(url).expect("valid test url"))
+    }
+
+    #[test]
+    fn blob_urls_of_kanbanflow_pages_stay_in_the_app() {
+        assert!(is_app_blob(
+            "blob:https://kanbanflow.com/0b6c2f7e-1111-2222-3333-444455556666"
+        ));
+        assert!(is_app_blob(
+            "blob:https://app.kanbanflow.com/0b6c2f7e-1111-2222-3333-444455556666"
+        ));
+    }
+
+    #[test]
+    fn blob_urls_of_other_origins_are_not_app_blobs() {
+        assert!(!is_app_blob("blob:https://example.com/0b6c2f7e"));
+        assert!(!is_app_blob(
+            "blob:https://kanbanflow.com.example.com/0b6c2f7e"
+        ));
+        assert!(!is_app_blob("blob:null/0b6c2f7e"));
+    }
+
+    #[test]
+    fn non_blob_urls_are_not_app_blobs() {
+        assert!(!is_app_blob("https://kanbanflow.com/board"));
+        assert!(!is_app_blob("data:text/plain,kanbanflow.com"));
     }
 
     fn is_openable_in_browser(url: &str) -> bool {
