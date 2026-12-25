@@ -7,7 +7,7 @@ mod updater;
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
@@ -68,12 +68,15 @@ const CMD_OR_CTRL_KEY: &str = "ctrlKey";
 #[serde(default)]
 struct Settings {
     zoom: f64,
+    /// Last KanbanFlow page that finished loading, restored on the next start.
+    last_url: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             zoom: ZOOM_LEVELS[DEFAULT_ZOOM_INDEX],
+            last_url: None,
         }
     }
 }
@@ -117,6 +120,35 @@ fn is_app_host(url: &Url) -> bool {
             .is_some_and(|host| host == APP_HOST || host.ends_with(&format!(".{APP_HOST}")))
 }
 
+fn default_start_url() -> Url {
+    Url::parse(START_URL).expect("valid start url")
+}
+
+/// The page to load on start: the last KanbanFlow page, or the start page if none is stored
+/// or the stored one is not a KanbanFlow page (e.g. an SSO login of another host).
+fn start_url(settings: &Settings) -> Url {
+    settings
+        .last_url
+        .as_deref()
+        .and_then(|stored| Url::parse(stored).ok())
+        .filter(is_app_host)
+        .unwrap_or_else(default_start_url)
+}
+
+/// Stores a finished KanbanFlow page so the next start can restore it.
+fn remember_last_url(app: &AppHandle, url: &Url) {
+    if !is_app_host(url) {
+        return;
+    }
+    let state = app.state::<SettingsState>();
+    let mut settings = state.0.lock().unwrap();
+    if settings.last_url.as_deref() == Some(url.as_str()) {
+        return;
+    }
+    settings.last_url = Some(url.as_str().to_owned());
+    save_settings(app, &settings);
+}
+
 /// Brings the main window to the front, including when it was hidden or minimized.
 pub(crate) fn focus_main_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
@@ -156,9 +188,13 @@ fn handle_new_window(handle: &AppHandle, url: Url) -> NewWindowResponse<Wry> {
 }
 
 fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let zoom = app.state::<SettingsState>().0.lock().unwrap().zoom;
-    let url = Url::parse(START_URL).expect("valid start url");
+    let (zoom, url) = {
+        let settings = app.state::<SettingsState>();
+        let settings = settings.0.lock().unwrap();
+        (settings.zoom, start_url(&settings))
+    };
     let handle = app.clone();
+    let page_load_handle = app.clone();
 
     let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(url))
         .title("KanbanFlow")
@@ -168,6 +204,11 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .initialization_script(ZOOM_IN_PLUS_SCRIPT.replace("CMD_OR_CTRL_KEY", CMD_OR_CTRL_KEY))
         .initialization_script(NOTIFICATION_SCRIPT)
         .on_new_window(move |url, _features| handle_new_window(&handle, url))
+        .on_page_load(move |_window, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                remember_last_url(&page_load_handle, payload.url());
+            }
+        })
         .build()?;
 
     window.set_zoom(zoom)?;
@@ -194,6 +235,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let forward = MenuItemBuilder::with_id("forward", "Forward")
         .accelerator(FORWARD_ACCELERATOR)
         .build(app)?;
+    let go_to_start = MenuItemBuilder::with_id("go_to_start", "Go to Start Page").build(app)?;
     let open_in_browser =
         MenuItemBuilder::with_id("open_in_browser", "Open Current Page in Browser").build(app)?;
     let about = MenuItemBuilder::with_id("about", "About").build(app)?;
@@ -232,6 +274,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&back)
         .item(&forward)
         .separator()
+        .item(&go_to_start)
         .item(&open_in_browser)
         .build()?;
 
@@ -339,6 +382,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         }
         "forward" => {
             let _ = window.eval("window.history.forward()");
+        }
+        "go_to_start" => {
+            let _ = window.navigate(default_start_url());
         }
         "open_in_browser" => open_current_page_in_browser(app, &window),
         "quit" => app.exit(0),
@@ -543,6 +589,97 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").expect("valid settings");
 
         assert_eq!(settings.zoom, DEFAULT_ZOOM);
+    }
+
+    fn restored_start_url(stored: Option<&str>) -> String {
+        let settings = Settings {
+            last_url: stored.map(str::to_owned),
+            ..Settings::default()
+        };
+        start_url(&settings).to_string()
+    }
+
+    #[test]
+    fn start_without_a_stored_page_loads_the_start_page() {
+        assert_eq!(restored_start_url(None), "https://kanbanflow.com/");
+    }
+
+    #[test]
+    fn start_restores_a_stored_board_url() {
+        assert_eq!(
+            restored_start_url(Some("https://kanbanflow.com/board/abc123")),
+            "https://kanbanflow.com/board/abc123"
+        );
+    }
+
+    #[test]
+    fn start_restores_a_stored_url_on_a_subdomain() {
+        assert_eq!(
+            restored_start_url(Some("https://www.kanbanflow.com/reports?range=week")),
+            "https://www.kanbanflow.com/reports?range=week"
+        );
+    }
+
+    #[test]
+    fn start_ignores_a_stored_page_on_a_foreign_host() {
+        assert_eq!(
+            restored_start_url(Some(
+                "https://login.example.com/sso?redirect=kanbanflow.com"
+            )),
+            "https://kanbanflow.com/"
+        );
+        assert_eq!(
+            restored_start_url(Some("https://kanbanflow.com.example.com/board")),
+            "https://kanbanflow.com/"
+        );
+    }
+
+    #[test]
+    fn start_ignores_an_invalid_stored_url() {
+        assert_eq!(
+            restored_start_url(Some("not a url")),
+            "https://kanbanflow.com/"
+        );
+        assert_eq!(restored_start_url(Some("")), "https://kanbanflow.com/");
+    }
+
+    #[test]
+    fn start_ignores_a_stored_url_with_a_non_web_scheme() {
+        assert_eq!(
+            restored_start_url(Some("file:///home/user/kanbanflow.com/index.html")),
+            "https://kanbanflow.com/"
+        );
+        assert_eq!(
+            restored_start_url(Some("about:blank")),
+            "https://kanbanflow.com/"
+        );
+        assert_eq!(
+            restored_start_url(Some("javascript:alert(1)")),
+            "https://kanbanflow.com/"
+        );
+    }
+
+    #[test]
+    fn old_settings_without_last_url_are_readable() {
+        let settings: Settings = serde_json::from_str(r#"{"zoom": 1.5}"#).expect("valid settings");
+
+        assert_eq!(settings.zoom, 1.5);
+        assert_eq!(settings.last_url, None);
+        assert_eq!(start_url(&settings).as_str(), "https://kanbanflow.com/");
+    }
+
+    #[test]
+    fn last_url_survives_a_settings_round_trip() {
+        let settings = Settings {
+            last_url: Some("https://kanbanflow.com/board/abc123".into()),
+            ..Settings::default()
+        };
+
+        let data = serde_json::to_string(&settings).expect("serializable settings");
+        let restored: Settings = serde_json::from_str(&data).expect("valid settings");
+
+        assert_eq!(restored.last_url, settings.last_url);
+        assert_eq!(restored.zoom, settings.zoom);
     }
 
     #[test]
