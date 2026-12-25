@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 mod notification;
 mod updater;
+mod window_title;
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder};
@@ -14,6 +15,7 @@ use tauri_plugin_window_state::StateFlags;
 
 use notification::NOTIFICATION_SCRIPT;
 use updater::{Trigger, UpdateCheckState};
+use window_title::WindowTitle;
 
 pub(crate) const MAIN_WINDOW: &str = "main";
 const START_URL: &str = "https://kanbanflow.com";
@@ -202,17 +204,23 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         (settings.zoom, start_url(&settings))
     };
     let handle = app.clone();
+    let title_handle = app.clone();
     let download_handle = app.clone();
     let page_load_handle = app.clone();
 
     let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(url))
-        .title("KanbanFlow")
+        .title(window_title::DEFAULT_WINDOW_TITLE)
         .inner_size(1440.0, 900.0)
         .visible(false)
         .initialization_script(EXTERNAL_LINK_SCRIPT.replace("APP_HOST", APP_HOST))
         .initialization_script(ZOOM_IN_PLUS_SCRIPT.replace("CMD_OR_CTRL_KEY", CMD_OR_CTRL_KEY))
         .initialization_script(NOTIFICATION_SCRIPT)
         .on_new_window(move |url, _features| handle_new_window(&handle, url))
+        .on_document_title_changed(move |window, document_title| {
+            title_handle
+                .state::<WindowTitle>()
+                .follow_document_title(&window, &document_title);
+        })
         .on_download(move |_webview, event| {
             if let DownloadEvent::Finished { path, success, .. } = event {
                 notification::notify_download(&download_handle, path.as_deref(), success);
@@ -440,6 +448,7 @@ pub fn run() {
             let handle = app.handle();
             app.manage(SettingsState(Mutex::new(load_settings(handle))));
             app.manage(UpdateCheckState::default());
+            app.manage(WindowTitle::default());
 
             app.set_menu(build_menu(handle)?)?;
             app.on_menu_event(handle_menu_event);

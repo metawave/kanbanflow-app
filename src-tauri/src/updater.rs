@@ -4,6 +4,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::window_title::WindowTitle;
 use crate::MAIN_WINDOW;
 
 /// Why an update check was started. Only the manual check reports "nothing to do" and errors.
@@ -166,27 +167,28 @@ impl DownloadProgress {
     }
 }
 
-/// Shows the update status in the main window title and restores the original title on drop.
+/// Shows the update status in the main window title, prefixed with the current page title,
+/// and restores the page title (as it is when the status ends) on drop.
 struct StatusTitle {
+    app: AppHandle,
     window: Option<WebviewWindow>,
-    original: String,
 }
 
 impl StatusTitle {
     fn show(app: &AppHandle, status: &str) -> Self {
         let window = app.get_webview_window(MAIN_WINDOW);
-        let original = window
-            .as_ref()
-            .and_then(|window| window.title().ok())
-            .unwrap_or_default();
-        let title = Self { window, original };
-        title.set(status);
-        title
+        if let Some(window) = &window {
+            app.state::<WindowTitle>().show_status(window, status);
+        }
+        Self {
+            app: app.clone(),
+            window,
+        }
     }
 
     fn set(&self, status: &str) {
         if let Some(window) = &self.window {
-            let _ = window.set_title(&format!("{} – {status}", self.original));
+            self.app.state::<WindowTitle>().set_status(window, status);
         }
     }
 }
@@ -194,7 +196,7 @@ impl StatusTitle {
 impl Drop for StatusTitle {
     fn drop(&mut self) {
         if let Some(window) = &self.window {
-            let _ = window.set_title(&self.original);
+            self.app.state::<WindowTitle>().hide_status(window);
         }
     }
 }
