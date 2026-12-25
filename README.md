@@ -10,7 +10,9 @@ This app wraps the great kanbanflow.com application as a standalone app, built w
 
 Login with your credentials and get work done!
 
-Use the menu to increase/decrease the zoom-factor, to go back or forward in the page history, to open the current page in the system browser, and to reload the webapp, when you run into unexpected behaviour.
+Use the menu to increase/decrease the zoom-factor, to go back or forward in the page history, to go to the start page, to open the current page in the system browser, and to reload the webapp, when you run into unexpected behaviour.
+
+On start, the app opens the KanbanFlow page that was open when it was last used (a board, the reports, the settings, …). If the app was last on a page of another host, such as an SSO login, it opens `https://kanbanflow.com` instead. **Navigate → Go to Start Page** returns to the start page at any time.
 
 | Action        | macOS                  | Windows/Linux            |
 | ------------- | ---------------------- | ------------------------ |
